@@ -56,10 +56,9 @@ td input{text-align:right;min-width:0;flex:1}td:empty{display:none}}
 <section id="s1">
 <ol id="steps"><li id="p1">Upload your Excel</li><li id="p2">Add PDFs</li><li id="p3">Check the records</li></ol>
 <div class="two">
-  <div class="drop" id="xbox" tabindex="0" role="button">Upload Excel<br><small>Click or drop your file here first</small></div>
+  <div class="drop" id="xbox" tabindex="0" role="button">Upload Excel<br><small id="xnote">Click or drop your file here first</small><div id="current" hidden><button id="remove">Remove Excel</button></div></div>
   <div class="drop" id="pbox" tabindex="0" role="button">Upload PDFs<br><small>Click or drop one or many</small></div>
 </div>
-<div class="bar" id="current" hidden><span id="cname"></span><button id="remove">Remove Excel</button></div>
 <input type="file" id="xpick" accept=".xlsx,.xls,.csv" hidden>
 <input type="file" id="pick" accept=".pdf" multiple hidden>
 <div id="log" aria-live="polite"></div>
@@ -85,12 +84,12 @@ td input{text-align:right;min-width:0;flex:1}td:empty{display:none}}
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
-const FIELDS=["Company name","Trade license number","Peppol ID","TIN","E-invoicing phase","Sold to code","Prepared by"];
-const KEYS=["Sold to code","TIN","Trade license number","Company name"];
+const FIELDS=["Legal entity name","Trade license number","Peppol ID","TIN","E-invoicing phase","Sold to code","Prepared by"];
+const KEYS=["Sold to code","TIN","Trade license number","Legal entity name"];
 const $=id=>document.getElementById(id);
 const norm=s=>String(s??"").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
 let db,base,records=[];
-const field=h=>FIELDS.find(f=>norm(f)===norm(h))||String(h).trim();
+const field=h=>norm(h)==="companyname"?"Legal entity name":FIELDS.find(f=>norm(f)===norm(h))||String(h).trim();
 
 const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
 const store=mode=>db.transaction("r",mode).objectStore("r");
@@ -123,7 +122,7 @@ async function add(rec,batch){
     if(!choice){
       const choices=[["Skip","skip"],["Save anyway","save"]];
       if(canAttach)choices.push(["Attach PDF to existing record","attach"]);
-      choice=await ask(`Error: duplicate found. ${field} "${rec.data[field]}" already belongs to ${hit.data["Company name"]||"another record"}. Continue to save?`,choices,true);
+      choice=await ask(`Error: duplicate found. ${field} "${rec.data[field]}" already belongs to ${hit.data["Legal entity name"]||"another record"}. Continue to save?`,choices,true);
       if($("all").checked&&choice!=="attach")batch.choice=choice;
     }
     if(choice==="skip")return false;
@@ -155,7 +154,7 @@ async function readPdf(file){
     }
   }
   const data={};
-  const aliases={"Company name":["Company name","Customer name","Name of company"],"Prepared by":["Prepared by","Created by","Requested by"]};
+  const aliases={"Legal entity name":["Legal entity name","Name of legal entity","Legal name","Company name","Customer name","Name of company"],"Prepared by":["Prepared by","Created by","Requested by"]};
   const label=f=>new RegExp("^\\s*(?:"+(aliases[f]||[f]).map(a=>[...a.replace(/[- ]/g,"")].join("[\\s-]*")).join("|")+")\\s*[:\\-]?\\s*(.*)$","i");
   const all=FIELDS.map(label);
   for(const f of FIELDS){
@@ -169,10 +168,10 @@ async function readPdf(file){
 
 async function addPdf(file,batch){
   const data=await readPdf(file);
-  if(!data["Company name"]&&!data["Sold to code"])
+  if(!data["Legal entity name"]&&!data["Sold to code"])
     return log(`${file.name}: no customer details found. It may be a scan or a different form, so it was not saved.`,true);
   const missing=FIELDS.filter(f=>!data[f]);
-  const ok=await add({data,pdf:file,pdfName:file.name},batch);
+  const ok=await add({data},batch);
   if(!ok)log(`${file.name}: duplicate, not added`,true);
   else if(missing.length)log(`${file.name}: please fill in ${missing.join(", ")}`,true);
 }
@@ -180,16 +179,17 @@ async function addPdf(file,batch){
 // The imported Excel becomes the list. Its rows are remembered so new ones can be added below them.
 async function addExcel(file,fh,quiet){
   if(!quiet&&base&&await ask(`An Excel file is already uploaded: ${base.name}. Replace it with ${file.name}?`,[["Keep current","skip"],["Replace","yes"]])!=="yes")return;
+  if(!quiet){$("xnote").textContent=`⏳ Uploading ${file.name}…`;await new Promise(done=>setTimeout(done,600))}
   const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});
   const ws=wb.Sheets[wb.SheetNames[0]];
   const start=XLSX.utils.decode_range(ws["!ref"]||"A1").s;
   const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:"",raw:false,dateNF:"dd mmm yyyy",blankrows:true});
-  const hr=Math.max(0,rows.findIndex(r=>r.some(c=>["companyname","soldtocode"].includes(norm(c)))));
+  const hr=Math.max(0,rows.findIndex(r=>r.some(c=>["companyname","legalentityname","soldtocode"].includes(norm(c)))));
   const headers=(rows[hr]||[]).map(h=>field(h));
   const list=[];
   rows.slice(hr+1).forEach((row,i)=>{
     const data={};
-    headers.forEach((h,c)=>{if(h)data[h]=String(row[c]).trim()});
+    headers.forEach((h,c)=>{if(h)data[h]=data[h]||String(row[c]).trim()});
     if(Object.values(data).some(Boolean))list.push({data,row:start.r+hr+1+i});
   });
   const extra=[],dups=[];
@@ -206,9 +206,9 @@ async function addExcel(file,fh,quiet){
   base={id:-1,file:new Blob([await file.arrayBuffer()]),name:file.name,handle:fh,stamp:file.lastModified,sheet:{row:start.r+hr,col:start.c,headers}};
   await req(store("readwrite").put(base));
   records=[...list,...extra];
-  if(!extra.length&&headers.some(Boolean)){base.sig=sig();await req(store("readwrite").put(base))}
+  const oldHeading=(rows[hr]||[]).some(h=>norm(h)==="companyname");
+  if(!extra.length&&!oldHeading&&headers.some(Boolean)){base.sig=sig();await req(store("readwrite").put(base))}
   for(const r of records)await save(r);
-  if(!quiet)log(`${file.name}: ${list.length} rows loaded. Now add your PDFs.`);
   if(dups.length)log(`Error: your Excel already contains duplicates: ${dups.join(", ")}`,true);
 }
 
@@ -244,7 +244,7 @@ function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.
 
 function render(){
   const cols=columns(),q=$("search").value.toLowerCase();
-  const h=el("tr");h.append(...[...cols,"PDF",""].map(c=>el("th",c)));$("head").replaceChildren(h);
+  const h=el("tr");h.append(...[...cols,""].map(c=>el("th",c)));$("head").replaceChildren(h);
   const rows=records.filter(r=>Object.values(r.data).join(" ").toLowerCase().includes(q)).map(r=>{
     const tr=el("tr");
     for(const c of cols){
@@ -253,21 +253,19 @@ function render(){
       i.onchange=async()=>{r.data[c]=i.value.trim();(r.changed??={})[c]=true;await save(r);await sync()};
       td.append(i);tr.append(td);
     }
-    const p=el("td"),x=el("td"),del=el("button","Delete");
-    p.dataset.label="PDF";if(r.pdf){const b=el("button","Download");b.onclick=()=>download(r.pdf,r.pdfName);p.append(b)}
-    else p.textContent="None";
+    const x=el("td"),del=el("button","Delete");
     del.onclick=async()=>{
-      if(await ask(`Delete ${r.data["Company name"]||"this record"}?`,[["Keep","skip"],["Delete","yes"]])!=="yes")return;
+      if(await ask(`Delete ${r.data["Legal entity name"]||"this record"}?`,[["Keep","skip"],["Delete","yes"]])!=="yes")return;
       await req(store("readwrite").delete(r.id));records=records.filter(o=>o!==r);render();await sync();
     };
-    if(r.row===undefined)x.append(del);tr.append(p,x);return tr;
+    if(r.row===undefined)x.append(del);tr.append(x);return tr;
   });
-  if(!rows.length){const tr=el("tr"),td=el("td",records.length?"No records match your search.":"No records yet. Add your Excel file first, then your PDFs.");td.colSpan=cols.length+2;tr.append(td);rows.push(tr)}
+  if(!rows.length){const tr=el("tr"),td=el("td",records.length?"No records match your search.":"No records yet. Add your Excel file first, then your PDFs.");td.colSpan=cols.length+1;tr.append(td);rows.push(tr)}
   $("body").replaceChildren(...rows);
   $("current").hidden=!base;
-  if(base)$("cname").textContent=`Already uploaded: ${base.name}`;
+  $("xnote").textContent=base?`✓ Uploaded: ${base.name}`:"Click or drop your file here first";
   $("p1").classList.toggle("done",!!base);
-  $("p2").classList.toggle("done",records.some(r=>r.pdf));
+  $("p2").classList.toggle("done",records.some(r=>r.row===undefined));
   $("t2").textContent=records.length?`Records (${records.length})`:"Records";
 }
 
@@ -282,7 +280,18 @@ async function build(){
   const wb=XLSX.read(await base.file.arrayBuffer(),{cellNF:true});
   const ws=wb.Sheets[wb.SheetNames[0]],{row,col,headers}=base.sheet;
   const put=(r,c,v)=>XLSX.utils.sheet_add_aoa(ws,[[v]],{origin:{r,c}});
+  // Drop a repeated name column, and write the current heading over an old "Company name".
   const heads=[...headers];
+  for(let i=heads.length-1;i>=0;i--){
+    if(heads[i]!=="Legal entity name")continue;
+    if(heads.indexOf(heads[i])===i){put(row,col+i,heads[i]);continue}
+    const end=XLSX.utils.decode_range(ws["!ref"]).e;
+    for(let R=row;R<=end.r;R++)for(let C=col+i;C<=end.c;C++){
+      const to=XLSX.utils.encode_cell({r:R,c:C}),next=ws[XLSX.utils.encode_cell({r:R,c:C+1})];
+      if(next)ws[to]=next;else delete ws[to];
+    }
+    heads.splice(i,1);
+  }
   const at=name=>{
     let i=heads.indexOf(name);
     if(i<0){i=heads.push(name)-1;put(row,col+i,name)}
@@ -371,11 +380,13 @@ $("excel").onclick=async()=>{
   download(new Blob([await pretty(wb,"xlsx")]),"customer-register.xlsx");
 };
 $("clear").onclick=async()=>{
-  if(await ask("Delete every record and stored PDF from this browser?",[["Keep","skip"],["Delete all","yes"]])!=="yes")return;
+  if(await ask("Delete every record from this browser?",[["Keep","skip"],["Delete all","yes"]])!=="yes")return;
   await req(store("readwrite").clear());records=[];base=undefined;render();status("");
 };
 $("search").oninput=render;
-$("remove").onclick=async()=>{
+$("remove").onkeydown=e=>e.stopPropagation();
+$("remove").onclick=async e=>{
+  e.stopPropagation();
   const warn=base.sig===sig()?"":" Some changes are not saved to it yet.";
   if(await ask(`Remove ${base.name} and its records from this page? The file on your computer stays.${warn}`,[["Keep","skip"],["Remove","yes"]])!=="yes")return;
   await writing;await req(store("readwrite").clear());records=[];base=undefined;render();status("Excel removed. Upload a file to continue.");
@@ -420,6 +431,10 @@ addEventListener("drop",async e=>{
     db=await req(open);
     const all=await req(store("readonly").getAll());
     base=all.find(r=>r.id===-1);records=all.filter(r=>r.id!==-1);
+    for(const r of records)if(r.pdf){delete r.pdf;delete r.pdfName;await save(r)}
+    for(const r of records)if("Company name" in r.data){
+      r.data["Legal entity name"]=r.data["Legal entity name"]||r.data["Company name"];delete r.data["Company name"];await save(r);
+    }
     render();
     await sync();
     if(base?.handle&&await base.handle.queryPermission({mode:"readwrite"})!=="granted")
