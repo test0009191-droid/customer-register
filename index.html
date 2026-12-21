@@ -59,6 +59,7 @@ td input{text-align:right;min-width:0;flex:1}td:empty{display:none}}
   <div class="drop" id="xbox" tabindex="0" role="button">Upload Excel<br><small>Click or drop your file here first</small></div>
   <div class="drop" id="pbox" tabindex="0" role="button">Upload PDFs<br><small>Click or drop one or many</small></div>
 </div>
+<div class="bar" id="current" hidden><span id="cname"></span><button id="remove">Remove Excel</button></div>
 <input type="file" id="xpick" accept=".xlsx,.xls,.csv" hidden>
 <input type="file" id="pick" accept=".pdf" multiple hidden>
 <div id="log" aria-live="polite"></div>
@@ -82,8 +83,9 @@ td input{text-align:right;min-width:0;flex:1}td:empty{display:none}}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
-const FIELDS=["Request date","Company name","Trade license number","Peppol ID","TIN","E-invoicing phase","Sold to code","Prepared by"];
+const FIELDS=["Company name","Trade license number","Peppol ID","TIN","E-invoicing phase","Sold to code","Prepared by"];
 const KEYS=["Sold to code","TIN","Trade license number","Company name"];
 const $=id=>document.getElementById(id);
 const norm=s=>String(s??"").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
@@ -153,11 +155,14 @@ async function readPdf(file){
     }
   }
   const data={};
-  const labels={"Request date":"Address book creation request"};
+  const aliases={"Company name":["Company name","Customer name","Name of company"],"Prepared by":["Prepared by","Created by","Requested by"]};
+  const label=f=>new RegExp("^\\s*(?:"+(aliases[f]||[f]).map(a=>[...a.replace(/[- ]/g,"")].join("[\\s-]*")).join("|")+")\\s*[:\\-]?\\s*(.*)$","i");
+  const all=FIELDS.map(label);
   for(const f of FIELDS){
-    const re=new RegExp("^"+(labels[f]||f).replace(/[- ]/g,"[- ]?")+"\\s*:?\\s*(.*)$","i");
-    const m=lines.map(l=>l.match(re)).find(Boolean);
-    data[f]=m?m[1].trim():"";
+    const re=label(f),n=lines.findIndex(l=>re.test(l));
+    let v=n<0?"":lines[n].match(re)[1].trim();
+    if(n>=0&&!v&&lines[n+1]&&!all.some(r=>r.test(lines[n+1])))v=lines[n+1];
+    data[f]=v;
   }
   return data;
 }
@@ -168,11 +173,13 @@ async function addPdf(file,batch){
     return log(`${file.name}: no customer details found. It may be a scan or a different form, so it was not saved.`,true);
   const missing=FIELDS.filter(f=>!data[f]);
   const ok=await add({data,pdf:file,pdfName:file.name},batch);
-  log(`${file.name}: ${ok?"saved":"duplicate, not saved"}${ok&&missing.length?". Please fill in: "+missing.join(", "):""}`,!ok||missing.length>0);
+  if(!ok)log(`${file.name}: duplicate, not added`,true);
+  else if(missing.length)log(`${file.name}: please fill in ${missing.join(", ")}`,true);
 }
 
 // The imported Excel becomes the list. Its rows are remembered so new ones can be added below them.
-async function addExcel(file,fh){
+async function addExcel(file,fh,quiet){
+  if(!quiet&&base&&await ask(`An Excel file is already uploaded: ${base.name}. Replace it with ${file.name}?`,[["Keep current","skip"],["Replace","yes"]])!=="yes")return;
   const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});
   const ws=wb.Sheets[wb.SheetNames[0]];
   const start=XLSX.utils.decode_range(ws["!ref"]||"A1").s;
@@ -196,11 +203,12 @@ async function addExcel(file,fh){
     if(k)dups.push(`${k} ${r.data[k]}`);
   });
   await req(store("readwrite").clear());
-  base={id:-1,file,name:file.name,handle:fh,stamp:file.lastModified,sheet:{row:start.r+hr,col:start.c,headers}};
+  base={id:-1,file:new Blob([await file.arrayBuffer()]),name:file.name,handle:fh,stamp:file.lastModified,sheet:{row:start.r+hr,col:start.c,headers}};
   await req(store("readwrite").put(base));
   records=[...list,...extra];
+  if(!extra.length&&headers.some(Boolean)){base.sig=sig();await req(store("readwrite").put(base))}
   for(const r of records)await save(r);
-  log(`${file.name}: imported ${list.length} rows. Now add your PDFs.`);
+  if(!quiet)log(`${file.name}: ${list.length} rows loaded. Now add your PDFs.`);
   if(dups.length)log(`Error: your Excel already contains duplicates: ${dups.join(", ")}`,true);
 }
 
@@ -210,7 +218,8 @@ function handle(list,handles={}){
   const batch={};
   queue=queue.then(async()=>{
     const before=records.length,pdfs=files.filter(f=>/\.pdf$/i.test(f.name)).length;
-    if(pdfs)log(`Reading ${pdfs} PDF${pdfs>1?"s":""}…`);
+    $("log").replaceChildren();
+    try{await refresh()}catch(e){log(`Could not reread your Excel (${e.message})`,true)}
     for(const f of files){
       try{
         if(/\.pdf$/i.test(f.name))await addPdf(f,batch);
@@ -222,7 +231,7 @@ function handle(list,handles={}){
     if(!pdfs)await sync();
     else{
       const added=Math.max(0,records.length-before);
-      log(`Finished: ${added} new record${added===1?"":"s"} from ${pdfs} PDF${pdfs>1?"s":""}. `);
+      log(added?`✓ ${added} record${added===1?"":"s"} added. `:"No new records added. ");
       const b=document.createElement("button");b.textContent="View records";b.onclick=()=>tab(2);
       $("log").firstChild.append(b);
       if(added)await askSave(added);else await sync();
@@ -230,7 +239,7 @@ function handle(list,handles={}){
   });
 }
 
-const columns=()=>[...new Set([...FIELDS,...records.flatMap(r=>Object.keys(r.data))])];
+const columns=()=>[...new Set([...FIELDS,...records.flatMap(r=>Object.keys(r.data))])].filter(c=>norm(c)!=="requestdate");
 function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 
 function render(){
@@ -255,6 +264,8 @@ function render(){
   });
   if(!rows.length){const tr=el("tr"),td=el("td",records.length?"No records match your search.":"No records yet. Add your Excel file first, then your PDFs.");td.colSpan=cols.length+2;tr.append(td);rows.push(tr)}
   $("body").replaceChildren(...rows);
+  $("current").hidden=!base;
+  if(base)$("cname").textContent=`Already uploaded: ${base.name}`;
   $("p1").classList.toggle("done",!!base);
   $("p2").classList.toggle("done",records.some(r=>r.pdf));
   $("t2").textContent=records.length?`Records (${records.length})`:"Records";
@@ -277,6 +288,8 @@ async function build(){
     if(i<0){i=heads.push(name)-1;put(row,col+i,name)}
     return col+i;
   };
+  cols.forEach(at);
+  ws["!cols"]=heads.map(()=>({wch:24}));
   let next=XLSX.utils.decode_range(ws["!ref"]||"A1").e.r+1;
   for(const r of records){
     const isNew=r.row===undefined;
@@ -285,46 +298,88 @@ async function build(){
   }
   return wb;
 }
+// Turns the workbook into file bytes, with a professional table style for .xlsx.
+async function pretty(wb,type,row=0,col=0){
+  const out=XLSX.write(wb,{bookType:type,type:"array"});
+  if(type!=="xlsx"||!window.ExcelJS)return out;
+  const book=new ExcelJS.Workbook();await book.xlsx.load(out);
+  const ws=book.worksheets[0],head=row+1,first=col+1,last=ws.columnCount,end=ws.rowCount;
+  const line={style:"thin",color:{argb:"FFD0D7DE"}};
+  const fill=c=>({type:"pattern",pattern:"solid",fgColor:{argb:c}});
+  for(let r=head;r<=end;r++){
+    ws.getRow(r).height=r===head?28:20;
+    for(let c=first;c<=last;c++){
+      const cell=ws.getCell(r,c);
+      cell.style={numFmt:cell.numFmt,font:{name:"Calibri",size:11,bold:r===head,color:{argb:r===head?"FFFFFFFF":"FF1F2328"}},
+        alignment:{vertical:"middle",indent:1},border:{top:line,bottom:line,left:line,right:line}};
+      if(r===head)cell.fill=fill("FF1F3A5F");else if((r-head)%2===0)cell.fill=fill("FFF2F5F9");
+    }
+  }
+  for(let c=first;c<=last;c++)ws.getColumn(c).width=26;
+  ws.views=[{state:"frozen",ySplit:head}];
+  ws.autoFilter={from:{row:head,column:first},to:{row:end,column:last}};
+  return book.xlsx.writeBuffer();
+}
+const sig=()=>JSON.stringify(records.map(r=>r.data));
+const savedText=()=>`✓ Saved to ${base.name} on ${new Date(base.savedAt).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short"})}`;
 const bookType=()=>(base.name.match(/\.(xls|csv)$/i)?.[1]||"xlsx").toLowerCase();
 
-function status(text,needsButton){$("status").textContent=text;$("live").hidden=!needsButton}
+function status(text,needsButton,label="Save now"){$("status").textContent=text;$("live").hidden=!needsButton;$("live").textContent=label}
+// Reads the same file again if it was changed since the last save.
+async function refresh(){
+  const fh=base?.handle;
+  if(!fh||await fh.queryPermission({mode:"readwrite"})!=="granted")return;
+  const file=await fh.getFile();
+  if(file.lastModified===base.stamp)return;
+  if(base.sig===sig())records.forEach(r=>r.row??=-1);
+  await addExcel(file,fh,true);render();
+}
 let writing=Promise.resolve();
 async function askSave(n){
   const what=`${n} new record${n===1?"":"s"}`;
   if(await ask(`${what} added. Save to your Excel now?`,[["Not now","skip"],["Save","save"]])!=="save")
     return status(`${what} not saved to your Excel yet.`,!!base?.handle);
-  if(!base?.handle){await $("excel").onclick();return status("Excel file downloaded with your new records.")}
+  if(!base?.handle){await $("excel").onclick();return}
   await allow(base.handle);await sync();
 }
 function sync(){return writing=writing.then(async()=>{
   if(!base)return;
+  try{await refresh()}catch(e){return status(`Could not open ${base.name} (${e.message})`,true,"Try again")}
+  if(base.sig===sig())return status(base.savedAt?savedText():`${base.name} is loaded. No new changes.`);
   const fh=base.handle;
   if(!fh)return status("Live saving is not available for this file. Use Download Excel, or upload it again in Chrome or Edge on a computer.");
   try{
     if(await fh.queryPermission({mode:"readwrite"})!=="granted")return status("Changes are not yet in your Excel file.",true);
-    if((await fh.getFile()).lastModified!==base.stamp)
-      return status("Your Excel file was changed outside this page. Upload it again so those changes are not overwritten.");
-    const out=XLSX.write(await build(),{bookType:bookType(),type:"array"});
+    const out=await pretty(await build(),bookType(),base.sheet.row,base.sheet.col);
     const w=await fh.createWritable();await w.write(out);await w.close();
-    base.stamp=(await fh.getFile()).lastModified;
+    base.stamp=(await fh.getFile()).lastModified;base.sig=sig();base.savedAt=Date.now();
     await req(store("readwrite").put(base));
-    status(`Saved to ${base.name} at ${new Date().toLocaleTimeString()}`);
+    status(savedText());
   }catch(e){status(`Not saved to your Excel. Close the file in Excel, then try again. (${e.message})`,true)}
 })}
 const allow=fh=>fh?.requestPermission({mode:"readwrite"}).catch(()=>{});
 $("live").onclick=async()=>{await allow(base?.handle);await sync()};
 
 $("excel").onclick=async()=>{
-  if(base)return XLSX.writeFile(await build(),base.name.replace(/\.\w+$/,"")+"."+bookType());
+  if(base){
+    if(base.handle){await allow(base.handle);await sync()}
+    download(new Blob([await pretty(await build(),bookType(),base.sheet.row,base.sheet.col)]),base.name.replace(/\.\w+$/,"")+"."+bookType());
+    return status(`${base.sig===sig()&&base.savedAt?savedText()+". ":""}Copy downloaded on ${new Date().toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short"})}`,base.sig!==sig()&&!!base.handle);
+  }
   const cols=columns(),wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([cols,...records.map(r=>cols.map(c=>r.data[c]||""))]),"Customers");
-  XLSX.writeFile(wb,"customer-register.xlsx");
+  download(new Blob([await pretty(wb,"xlsx")]),"customer-register.xlsx");
 };
 $("clear").onclick=async()=>{
   if(await ask("Delete every record and stored PDF from this browser?",[["Keep","skip"],["Delete all","yes"]])!=="yes")return;
   await req(store("readwrite").clear());records=[];base=undefined;render();status("");
 };
 $("search").oninput=render;
+$("remove").onclick=async()=>{
+  const warn=base.sig===sig()?"":" Some changes are not saved to it yet.";
+  if(await ask(`Remove ${base.name} and its records from this page? The file on your computer stays.${warn}`,[["Keep","skip"],["Remove","yes"]])!=="yes")return;
+  await writing;await req(store("readwrite").clear());records=[];base=undefined;render();status("Excel removed. Upload a file to continue.");
+};
 function tab(n){
   if(n===2&&records.length)$("p3").classList.add("done");
   $("tabs").classList.toggle("second",n===2);
@@ -332,12 +387,12 @@ function tab(n){
 }
 $("t1").onclick=()=>tab(1);$("t2").onclick=()=>tab(2);
 async function chooseExcel(){
-  if(!window.showOpenFilePicker)return $("xpick").click();
+  if(!window.showOpenFilePicker||window.self!==window.top)return $("xpick").click();
   try{
     const [fh]=await showOpenFilePicker({types:[{description:"Excel",accept:{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":[".xlsx"],"application/vnd.ms-excel":[".xls"],"text/csv":[".csv"]}}]});
     await allow(fh);
     handle([await fh.getFile()],{[fh.name]:fh});
-  }catch(e){if(e.name!=="AbortError")log(`Could not open the file (${e.message})`,true)}
+  }catch(e){if(e.name!=="AbortError")$("xpick").click()}
 }
 for(const [box,open] of [["xbox",chooseExcel],["pbox",()=>$("pick").click()]]){
   $(box).onclick=open;
@@ -367,6 +422,8 @@ addEventListener("drop",async e=>{
     base=all.find(r=>r.id===-1);records=all.filter(r=>r.id!==-1);
     render();
     await sync();
+    if(base?.handle&&await base.handle.queryPermission({mode:"readwrite"})!=="granted")
+      status(`Continue with ${base.name}`,true,"Continue");
   }catch(e){log("The app could not start. Check your internet connection and that this is not a private window.",true)}
 })();
 </script>
