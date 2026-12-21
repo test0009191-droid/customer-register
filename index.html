@@ -43,18 +43,35 @@ td input{text-align:right;min-width:0;flex:1}td:empty{display:none}}
 #steps li{counter-increment:n;padding:6px 14px;border-radius:99px;background:var(--fill);color:var(--mute)}
 #steps li::before{content:counter(n) ". "}
 #steps li.done{background:#e3f6e8;color:#146c2e}#steps li.done::before{content:"✓ "}
+.drop.loaded{background:#eef8f1;border-color:#9fd3b0;color:#146c2e;word-break:break-word}
+.drop.loaded::before{content:"XLSX";display:inline-block;margin-bottom:10px;padding:14px 10px;border-radius:12px;background:#1d6f42;color:#fff;font-size:.8rem}
+.drop.loaded #current{margin-top:12px}.drop.loaded button{background:#fff}
+@media(min-width:641px){
+th{background:#1f3a5f;color:#fff;font-weight:600;padding:13px 14px}
+tbody tr:nth-child(even){background:#f2f5f9}
+th,td{border-right:1px solid var(--line)}th:last-child,td:last-child{border-right:0}}
+@media(max-width:640px){td[data-label="Legal entity name"]{background:#1f3a5f;border-radius:15px 15px 0 0}
+td[data-label="Legal entity name"]::before,td[data-label="Legal entity name"] input{color:#fff;font-weight:600}}
+body{background:#fbfbfd;padding-top:36px}
+h1,h1+p{text-align:center}h1{font-size:2.4rem}
+#steps{margin:0 0 22px;font-size:.9rem}
+.drop{background:#fff;border:1.5px dashed #c7c7cc;box-shadow:0 6px 24px #0000000a;padding:34px 20px}
+.drop:hover{border-color:var(--blue);box-shadow:0 10px 30px #0066d61a}
+.drop:not(.loaded)::before{content:"↑";display:block;width:44px;height:44px;line-height:44px;margin:0 auto 12px;border-radius:50%;background:#e8f1fd}
+.drop.loaded{background:#eef8f1;border:1.5px solid #9fd3b0}
+.bar{margin:18px 0}
+#status:not(:empty){padding:8px 16px;border-radius:99px;background:var(--fill);font-size:.9rem}
+#search{background:#fff;border:1px solid var(--line);padding:11px 16px}
+.wrap{background:#fff;box-shadow:0 6px 24px #0000000a}
+@media(max-width:640px){body{padding-top:24px}h1{font-size:2rem}.wrap{background:none;box-shadow:none}tr{background:#fff;box-shadow:0 4px 16px #0000000d}}
 </style>
 </head>
 <body>
 <h1>Customer Register</h1>
 <p>E-invoicing and customer code requests. Records are saved in this browser.</p>
 
-<div class="tabs" id="tabs">
-  <button id="t1" aria-pressed="true">Upload</button>
-  <button id="t2" aria-pressed="false">Records</button>
-</div>
 <section id="s1">
-<ol id="steps"><li id="p1">Upload your Excel</li><li id="p2">Add PDFs</li><li id="p3">Check the records</li></ol>
+<ol id="steps"><li id="p1">Upload your Excel</li><li id="p2">Add PDFs</li><li id="p3">Check the records below</li></ol>
 <div class="two">
   <div class="drop" id="xbox" tabindex="0" role="button">Upload Excel<br><small id="xnote">Click or drop your file here first</small><div id="current" hidden><button id="remove">Remove Excel</button></div></div>
   <div class="drop" id="pbox" tabindex="0" role="button">Upload PDFs<br><small>Click or drop one or many</small></div>
@@ -65,7 +82,7 @@ td input{text-align:right;min-width:0;flex:1}td:empty{display:none}}
 </section>
 <div class="bar"><span id="status" role="status"></span><button id="live" hidden>Save now</button></div>
 
-<section id="s2" hidden>
+<section id="s2">
 <div class="bar">
   <input id="search" type="search" placeholder="Search records" aria-label="Search records">
   <button class="main" id="excel">Download Excel</button>
@@ -232,8 +249,6 @@ function handle(list,handles={}){
     else{
       const added=Math.max(0,records.length-before);
       log(added?`✓ ${added} record${added===1?"":"s"} added. `:"No new records added. ");
-      const b=document.createElement("button");b.textContent="View records";b.onclick=()=>tab(2);
-      $("log").firstChild.append(b);
       if(added)await askSave(added);else await sync();
     }
   });
@@ -263,10 +278,12 @@ function render(){
   if(!rows.length){const tr=el("tr"),td=el("td",records.length?"No records match your search.":"No records yet. Add your Excel file first, then your PDFs.");td.colSpan=cols.length+1;tr.append(td);rows.push(tr)}
   $("body").replaceChildren(...rows);
   $("current").hidden=!base;
-  $("xnote").textContent=base?`✓ Uploaded: ${base.name}`:"Click or drop your file here first";
+  $("xbox").classList.toggle("loaded",!!base);
+  $("xbox").firstChild.textContent=base?"Excel uploaded":"Upload Excel";
+  $("xnote").textContent=base?`✓ Uploaded: ${base.name} (${records.length} record${records.length===1?"":"s"})`:"Click or drop your file here first";
   $("p1").classList.toggle("done",!!base);
+  $("p3").classList.toggle("done",records.length>0);
   $("p2").classList.toggle("done",records.some(r=>r.row===undefined));
-  $("t2").textContent=records.length?`Records (${records.length})`:"Records";
 }
 
 function download(blob,name){
@@ -379,9 +396,28 @@ $("excel").onclick=async()=>{
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([cols,...records.map(r=>cols.map(c=>r.data[c]||""))]),"Customers");
   download(new Blob([await pretty(wb,"xlsx")]),"customer-register.xlsx");
 };
+// Empties the data rows but keeps the headings and the Excel connection.
 $("clear").onclick=async()=>{
-  if(await ask("Delete every record from this browser?",[["Keep","skip"],["Delete all","yes"]])!=="yes")return;
-  await req(store("readwrite").clear());records=[];base=undefined;render();status("");
+  const text=base?`Delete all records, including every row in the first sheet of ${base.name}? A backup copy downloads first. The Excel stays uploaded.`:"Delete every record from this browser?";
+  if(await ask(text,[["Keep","skip"],["Delete all","yes"]])!=="yes")return;
+  await allow(base?.handle);await writing;
+  if(base){
+    await refresh();
+    const {row,col}=base.sheet,name=base.name.replace(/\.\w+$/,"");
+    download(new Blob([await base.file.arrayBuffer()]),`${name}-original.${bookType()}`);
+    const wb=await build(),ws=wb.Sheets[wb.SheetNames[0]];
+    download(new Blob([await pretty(wb,bookType(),row,col)]),`${name}-backup.${bookType()}`);
+    const end=XLSX.utils.decode_range(ws["!ref"]||"A1").e;
+    for(let R=row+1;R<=end.r;R++)for(let C=0;C<=end.c;C++)delete ws[XLSX.utils.encode_cell({r:R,c:C})];
+    ws["!ref"]=XLSX.utils.encode_range({s:{r:row,c:col},e:{r:row,c:end.c}});
+    delete ws["!autofilter"];
+    base.sheet.headers=(XLSX.utils.sheet_to_json(ws,{header:1,defval:""})[0]||[]).map(h=>field(h));
+    base.file=new Blob([XLSX.write(wb,{bookType:bookType(),type:"array"})]);
+    delete base.sig;
+  }
+  await req(store("readwrite").clear());records=[];
+  if(base)await req(store("readwrite").put(base));
+  render();await sync();
 };
 $("search").oninput=render;
 $("remove").onkeydown=e=>e.stopPropagation();
@@ -391,12 +427,6 @@ $("remove").onclick=async e=>{
   if(await ask(`Remove ${base.name} and its records from this page? The file on your computer stays.${warn}`,[["Keep","skip"],["Remove","yes"]])!=="yes")return;
   await writing;await req(store("readwrite").clear());records=[];base=undefined;render();status("Excel removed. Upload a file to continue.");
 };
-function tab(n){
-  if(n===2&&records.length)$("p3").classList.add("done");
-  $("tabs").classList.toggle("second",n===2);
-  for(const i of [1,2]){$("s"+i).hidden=i!==n;$("t"+i).setAttribute("aria-pressed",i===n)}
-}
-$("t1").onclick=()=>tab(1);$("t2").onclick=()=>tab(2);
 async function chooseExcel(){
   if(!window.showOpenFilePicker||window.self!==window.top)return $("xpick").click();
   try{
