@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer Register</title>
+<style>
+:root{--ink:#1d1d1f;--mute:#6e6e73;--fill:#f2f2f7;--line:#e5e5ea;--blue:#0066d6;--warn:#c4271b;color-scheme:light}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;max-width:1100px;padding:28px 16px;background:#fff;color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+h1{margin:0;font-size:2.1rem;letter-spacing:-.02em}p{margin:4px 0 20px;color:var(--mute)}
+.tabs{display:grid;grid-template-columns:1fr 1fr;position:relative;max-width:360px;margin:0 auto 20px;padding:3px;background:var(--fill);border-radius:12px}
+.tabs::before{content:"";position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);background:#fff;border-radius:9px;box-shadow:0 2px 8px #0000001f;transition:transform .3s cubic-bezier(.3,.8,.3,1)}
+.tabs.second::before{transform:translateX(100%)}
+.tabs button{position:relative;border:0;background:none;color:var(--ink);font-weight:600;padding:7px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.drop{background:var(--fill);border:2px solid transparent;border-radius:20px;padding:40px 16px;text-align:center;cursor:pointer;font-size:1.2rem;font-weight:600;color:var(--blue);transition:transform .15s,border-color .15s}
+.drop small{display:block;font-size:.9rem;font-weight:400;color:var(--mute)}
+.drop.over{border-color:var(--blue)}.drop:active{transform:scale(.98)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:14px 0}
+button{font:inherit;padding:9px 18px;border:0;border-radius:99px;background:var(--fill);color:var(--blue);cursor:pointer}
+button.main{background:var(--blue);color:#fff;font-weight:600}
+button:active{opacity:.6}:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+input{font:inherit;color:var(--ink)}
+#search{flex:1;min-width:180px;padding:9px 14px;background:var(--fill);border:0;border-radius:12px}
+#status{color:var(--mute)}#log div{padding:10px 2px;border-bottom:1px solid var(--line)}#log .bad{color:var(--warn)}
+.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:18px}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}
+th{font-size:.85rem;font-weight:500;color:var(--mute)}
+td input{border:0;background:none;width:100%;min-width:120px;border-radius:6px}
+dialog{border:0;border-radius:22px;max-width:380px;padding:22px;box-shadow:0 20px 60px #0004}
+dialog::backdrop{background:#0005;backdrop-filter:blur(6px)}
+dialog .bar{margin-bottom:0;justify-content:center}
+@media(max-width:640px){
+.wrap{border:0;overflow:visible}table,tbody,tr,td{display:block;white-space:normal}thead{display:none}
+tr{border:1px solid var(--line);border-radius:16px;margin-bottom:12px}
+td{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 14px}
+td[data-label]::before{content:attr(data-label);color:var(--mute);font-size:.85rem}
+td input{text-align:right;min-width:0;flex:1}td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#steps{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0;margin:0 0 16px;list-style:none;counter-reset:n}
+#steps li{counter-increment:n;padding:6px 14px;border-radius:99px;background:var(--fill);color:var(--mute)}
+#steps li::before{content:counter(n) ". "}
+#steps li.done{background:#e3f6e8;color:#146c2e}#steps li.done::before{content:"✓ "}
+</style>
+</head>
+<body>
+<h1>Customer Register</h1>
+<p>E-invoicing and customer code requests. Records are saved in this browser.</p>
+
+<div class="tabs" id="tabs">
+  <button id="t1" aria-pressed="true">Upload</button>
+  <button id="t2" aria-pressed="false">Records</button>
+</div>
+<section id="s1">
+<ol id="steps"><li id="p1">Upload your Excel</li><li id="p2">Add PDFs</li><li id="p3">Check the records</li></ol>
+<div class="two">
+  <div class="drop" id="xbox" tabindex="0" role="button">Upload Excel<br><small>Click or drop your file here first</small></div>
+  <div class="drop" id="pbox" tabindex="0" role="button">Upload PDFs<br><small>Click or drop one or many</small></div>
+</div>
+<input type="file" id="xpick" accept=".xlsx,.xls,.csv" hidden>
+<input type="file" id="pick" accept=".pdf" multiple hidden>
+<div id="log" aria-live="polite"></div>
+</section>
+<div class="bar"><span id="status" role="status"></span><button id="live" hidden>Save now</button></div>
+
+<section id="s2" hidden>
+<div class="bar">
+  <input id="search" type="search" placeholder="Search records" aria-label="Search records">
+  <button class="main" id="excel">Download Excel</button>
+  <button id="clear">Delete all</button>
+</div>
+<div class="wrap"><table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+</section>
+
+<dialog id="dlg">
+  <div id="msg"></div>
+  <label id="allwrap"><input type="checkbox" id="all"> Do the same for the other duplicates in this upload</label>
+  <div class="bar" id="choices"></div>
+</dialog>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script>
+const FIELDS=["Request date","Company name","Trade license number","Peppol ID","TIN","E-invoicing phase","Sold to code","Prepared by"];
+const KEYS=["Sold to code","TIN","Trade license number","Company name"];
+const $=id=>document.getElementById(id);
+const norm=s=>String(s??"").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+let db,base,records=[];
+const field=h=>FIELDS.find(f=>norm(f)===norm(h))||String(h).trim();
+
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const store=mode=>db.transaction("r",mode).objectStore("r");
+async function save(rec){const id=await req(store("readwrite").put(rec));rec.id=id}
+
+function log(text,bad){const d=document.createElement("div");d.textContent=text;if(bad)d.className="bad";$("log").prepend(d)}
+
+function ask(text,choices,showAll){
+  return new Promise(done=>{
+    const d=$("dlg");$("msg").textContent=text;$("all").checked=false;$("allwrap").hidden=!showAll;
+    $("choices").replaceChildren(...choices.map(([label,val])=>{
+      const b=document.createElement("button");b.textContent=label;
+      b.onclick=()=>{d.close();done(val)};return b}));
+    d.oncancel=()=>done("skip");
+    d.showModal();
+  });
+}
+
+// Returns false if the user skips. batch remembers "do the same for all".
+async function add(rec,batch){
+  let hit,field;
+  for(const k of KEYS){
+    const v=norm(rec.data[k]);
+    hit=v&&records.find(r=>norm(r.data[k])===v);
+    if(hit){field=k;break}
+  }
+  if(hit){
+    const canAttach=rec.pdf&&!hit.pdf;
+    let choice=batch.choice;
+    if(!choice){
+      const choices=[["Skip","skip"],["Save anyway","save"]];
+      if(canAttach)choices.push(["Attach PDF to existing record","attach"]);
+      choice=await ask(`Error: duplicate found. ${field} "${rec.data[field]}" already belongs to ${hit.data["Company name"]||"another record"}. Continue to save?`,choices,true);
+      if($("all").checked&&choice!=="attach")batch.choice=choice;
+    }
+    if(choice==="skip")return false;
+    if(choice==="attach"){hit.pdf=rec.pdf;hit.pdfName=rec.pdfName;await save(hit);return true}
+  }
+  await save(rec);records.push(rec);return true;
+}
+
+async function readPdf(file){
+  const doc=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
+  const lines=[];
+  for(let p=1;p<=doc.numPages;p++){
+    const items=(await (await doc.getPage(p)).getTextContent()).items.filter(i=>i.str.trim());
+    const rows=[];
+    for(const i of items){
+      const y=i.transform[5];
+      let row=rows.find(r=>Math.abs(r.y-y)<4);
+      if(!row)rows.push(row={y,items:[]});
+      row.items.push(i);
+    }
+    rows.sort((a,b)=>b.y-a.y);
+    for(const r of rows){
+      let text="",end=null;
+      for(const i of r.items.sort((a,b)=>a.transform[4]-b.transform[4])){
+        if(end!==null&&i.transform[4]-end>1)text+=" ";
+        text+=i.str;end=i.transform[4]+i.width;
+      }
+      lines.push(text.replace(/\s+/g," ").trim());
+    }
+  }
+  const data={};
+  const labels={"Request date":"Address book creation request"};
+  for(const f of FIELDS){
+    const re=new RegExp("^"+(labels[f]||f).replace(/[- ]/g,"[- ]?")+"\\s*:?\\s*(.*)$","i");
+    const m=lines.map(l=>l.match(re)).find(Boolean);
+    data[f]=m?m[1].trim():"";
+  }
+  return data;
+}
+
+async function addPdf(file,batch){
+  const data=await readPdf(file);
+  if(!data["Company name"]&&!data["Sold to code"])
+    return log(`${file.name}: no customer details found. It may be a scan or a different form, so it was not saved.`,true);
+  const missing=FIELDS.filter(f=>!data[f]);
+  const ok=await add({data,pdf:file,pdfName:file.name},batch);
+  log(`${file.name}: ${ok?"saved":"duplicate, not saved"}${ok&&missing.length?". Please fill in: "+missing.join(", "):""}`,!ok||missing.length>0);
+}
+
+// The imported Excel becomes the list. Its rows are remembered so new ones can be added below them.
+async function addExcel(file,fh){
+  const wb=XLSX.read(await file.arrayBuffer(),{cellDates:true});
+  const ws=wb.Sheets[wb.SheetNames[0]];
+  const start=XLSX.utils.decode_range(ws["!ref"]||"A1").s;
+  const rows=XLSX.utils.sheet_to_json(ws,{header:1,defval:"",raw:false,dateNF:"dd mmm yyyy",blankrows:true});
+  const hr=Math.max(0,rows.findIndex(r=>r.some(c=>["companyname","soldtocode"].includes(norm(c)))));
+  const headers=(rows[hr]||[]).map(h=>field(h));
+  const list=[];
+  rows.slice(hr+1).forEach((row,i)=>{
+    const data={};
+    headers.forEach((h,c)=>{if(h)data[h]=String(row[c]).trim()});
+    if(Object.values(data).some(Boolean))list.push({data,row:start.r+hr+1+i});
+  });
+  const extra=[],dups=[];
+  for(const old of records){
+    const match=list.find(r=>KEYS.some(k=>norm(old.data[k])&&norm(old.data[k])===norm(r.data[k])));
+    if(match){if(old.pdf){match.pdf=old.pdf;match.pdfName=old.pdfName}}
+    else if(old.row===undefined){delete old.id;extra.push(old)}
+  }
+  list.forEach((r,i)=>{
+    const k=KEYS.slice(0,2).find(k=>norm(r.data[k])&&list.findIndex(o=>norm(o.data[k])===norm(r.data[k]))<i);
+    if(k)dups.push(`${k} ${r.data[k]}`);
+  });
+  await req(store("readwrite").clear());
+  base={id:-1,file,name:file.name,handle:fh,stamp:file.lastModified,sheet:{row:start.r+hr,col:start.c,headers}};
+  await req(store("readwrite").put(base));
+  records=[...list,...extra];
+  for(const r of records)await save(r);
+  log(`${file.name}: imported ${list.length} rows. Now add your PDFs.`);
+  if(dups.length)log(`Error: your Excel already contains duplicates: ${dups.join(", ")}`,true);
+}
+
+let queue=Promise.resolve();
+function handle(list,handles={}){
+  const files=[...list].sort((a,b)=>/pdf$/i.test(a.name)-/pdf$/i.test(b.name)); // Excel first
+  const batch={};
+  queue=queue.then(async()=>{
+    const before=records.length,pdfs=files.filter(f=>/\.pdf$/i.test(f.name)).length;
+    if(pdfs)log(`Reading ${pdfs} PDF${pdfs>1?"s":""}…`);
+    for(const f of files){
+      try{
+        if(/\.pdf$/i.test(f.name))await addPdf(f,batch);
+        else if(/\.(xlsx|xls|csv)$/i.test(f.name))await addExcel(f,handles[f.name]);
+        else log(`${f.name}: only PDF and Excel files are accepted`,true);
+      }catch(e){log(`${f.name}: could not be read or saved (${e.message})`,true)}
+      render();
+    }
+    if(!pdfs)await sync();
+    else{
+      const added=Math.max(0,records.length-before);
+      log(`Finished: ${added} new record${added===1?"":"s"} from ${pdfs} PDF${pdfs>1?"s":""}. `);
+      const b=document.createElement("button");b.textContent="View records";b.onclick=()=>tab(2);
+      $("log").firstChild.append(b);
+      if(added)await askSave(added);else await sync();
+    }
+  });
+}
+
+const columns=()=>[...new Set([...FIELDS,...records.flatMap(r=>Object.keys(r.data))])];
+function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
+
+function render(){
+  const cols=columns(),q=$("search").value.toLowerCase();
+  const h=el("tr");h.append(...[...cols,"PDF",""].map(c=>el("th",c)));$("head").replaceChildren(h);
+  const rows=records.filter(r=>Object.values(r.data).join(" ").toLowerCase().includes(q)).map(r=>{
+    const tr=el("tr");
+    for(const c of cols){
+      const td=el("td"),i=el("input");
+      td.dataset.label=c;i.value=r.data[c]||"";i.setAttribute("aria-label",c);
+      i.onchange=async()=>{r.data[c]=i.value.trim();(r.changed??={})[c]=true;await save(r);await sync()};
+      td.append(i);tr.append(td);
+    }
+    const p=el("td"),x=el("td"),del=el("button","Delete");
+    p.dataset.label="PDF";if(r.pdf){const b=el("button","Download");b.onclick=()=>download(r.pdf,r.pdfName);p.append(b)}
+    else p.textContent="None";
+    del.onclick=async()=>{
+      if(await ask(`Delete ${r.data["Company name"]||"this record"}?`,[["Keep","skip"],["Delete","yes"]])!=="yes")return;
+      await req(store("readwrite").delete(r.id));records=records.filter(o=>o!==r);render();await sync();
+    };
+    if(r.row===undefined)x.append(del);tr.append(p,x);return tr;
+  });
+  if(!rows.length){const tr=el("tr"),td=el("td",records.length?"No records match your search.":"No records yet. Add your Excel file first, then your PDFs.");td.colSpan=cols.length+2;tr.append(td);rows.push(tr)}
+  $("body").replaceChildren(...rows);
+  $("p1").classList.toggle("done",!!base);
+  $("p2").classList.toggle("done",records.some(r=>r.pdf));
+  $("t2").textContent=records.length?`Records (${records.length})`:"Records";
+}
+
+function download(blob,name){
+  const a=el("a");a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+// Always rebuilt from the uploaded copy, so repeated saves never add a row twice.
+async function build(){
+  const cols=columns();
+  const wb=XLSX.read(await base.file.arrayBuffer(),{cellNF:true});
+  const ws=wb.Sheets[wb.SheetNames[0]],{row,col,headers}=base.sheet;
+  const put=(r,c,v)=>XLSX.utils.sheet_add_aoa(ws,[[v]],{origin:{r,c}});
+  const heads=[...headers];
+  const at=name=>{
+    let i=heads.indexOf(name);
+    if(i<0){i=heads.push(name)-1;put(row,col+i,name)}
+    return col+i;
+  };
+  let next=XLSX.utils.decode_range(ws["!ref"]||"A1").e.r+1;
+  for(const r of records){
+    const isNew=r.row===undefined;
+    for(const c of cols)if(isNew?r.data[c]:r.changed?.[c])put(isNew?next:r.row,at(c),r.data[c]);
+    if(isNew)next++;
+  }
+  return wb;
+}
+const bookType=()=>(base.name.match(/\.(xls|csv)$/i)?.[1]||"xlsx").toLowerCase();
+
+function status(text,needsButton){$("status").textContent=text;$("live").hidden=!needsButton}
+let writing=Promise.resolve();
+async function askSave(n){
+  const what=`${n} new record${n===1?"":"s"}`;
+  if(await ask(`${what} added. Save to your Excel now?`,[["Not now","skip"],["Save","save"]])!=="save")
+    return status(`${what} not saved to your Excel yet.`,!!base?.handle);
+  if(!base?.handle){await $("excel").onclick();return status("Excel file downloaded with your new records.")}
+  await allow(base.handle);await sync();
+}
+function sync(){return writing=writing.then(async()=>{
+  if(!base)return;
+  const fh=base.handle;
+  if(!fh)return status("Live saving is not available for this file. Use Download Excel, or upload it again in Chrome or Edge on a computer.");
+  try{
+    if(await fh.queryPermission({mode:"readwrite"})!=="granted")return status("Changes are not yet in your Excel file.",true);
+    if((await fh.getFile()).lastModified!==base.stamp)
+      return status("Your Excel file was changed outside this page. Upload it again so those changes are not overwritten.");
+    const out=XLSX.write(await build(),{bookType:bookType(),type:"array"});
+    const w=await fh.createWritable();await w.write(out);await w.close();
+    base.stamp=(await fh.getFile()).lastModified;
+    await req(store("readwrite").put(base));
+    status(`Saved to ${base.name} at ${new Date().toLocaleTimeString()}`);
+  }catch(e){status(`Not saved to your Excel. Close the file in Excel, then try again. (${e.message})`,true)}
+})}
+const allow=fh=>fh?.requestPermission({mode:"readwrite"}).catch(()=>{});
+$("live").onclick=async()=>{await allow(base?.handle);await sync()};
+
+$("excel").onclick=async()=>{
+  if(base)return XLSX.writeFile(await build(),base.name.replace(/\.\w+$/,"")+"."+bookType());
+  const cols=columns(),wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([cols,...records.map(r=>cols.map(c=>r.data[c]||""))]),"Customers");
+  XLSX.writeFile(wb,"customer-register.xlsx");
+};
+$("clear").onclick=async()=>{
+  if(await ask("Delete every record and stored PDF from this browser?",[["Keep","skip"],["Delete all","yes"]])!=="yes")return;
+  await req(store("readwrite").clear());records=[];base=undefined;render();status("");
+};
+$("search").oninput=render;
+function tab(n){
+  if(n===2&&records.length)$("p3").classList.add("done");
+  $("tabs").classList.toggle("second",n===2);
+  for(const i of [1,2]){$("s"+i).hidden=i!==n;$("t"+i).setAttribute("aria-pressed",i===n)}
+}
+$("t1").onclick=()=>tab(1);$("t2").onclick=()=>tab(2);
+async function chooseExcel(){
+  if(!window.showOpenFilePicker)return $("xpick").click();
+  try{
+    const [fh]=await showOpenFilePicker({types:[{description:"Excel",accept:{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":[".xlsx"],"application/vnd.ms-excel":[".xls"],"text/csv":[".csv"]}}]});
+    await allow(fh);
+    handle([await fh.getFile()],{[fh.name]:fh});
+  }catch(e){if(e.name!=="AbortError")log(`Could not open the file (${e.message})`,true)}
+}
+for(const [box,open] of [["xbox",chooseExcel],["pbox",()=>$("pick").click()]]){
+  $(box).onclick=open;
+  $(box).onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open()}};
+  $(box).ondragover=()=>$(box).classList.add("over");
+  $(box).ondragleave=$(box).ondrop=()=>$(box).classList.remove("over");
+}
+for(const id of ["pick","xpick"])$(id).onchange=e=>{handle(e.target.files);e.target.value=""};
+addEventListener("dragover",e=>e.preventDefault());
+addEventListener("drop",async e=>{
+  e.preventDefault();
+  if(!db||$("dlg").open)return;
+  const files=[...e.dataTransfer.files],handles={};
+  // Handles must be requested before the first await, while the drop data is still readable.
+  const pending=[...e.dataTransfer.items].filter(i=>i.kind==="file").map(i=>i.getAsFileSystemHandle?.());
+  for(const fh of await Promise.all(pending))if(fh&&/\.(xlsx|xls|csv)$/i.test(fh.name)){await allow(fh);handles[fh.name]=fh}
+  handle(files,handles);
+});
+
+(async()=>{
+  try{
+    pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const open=indexedDB.open("customer-register",1);
+    open.onupgradeneeded=()=>open.result.createObjectStore("r",{keyPath:"id",autoIncrement:true});
+    db=await req(open);
+    const all=await req(store("readonly").getAll());
+    base=all.find(r=>r.id===-1);records=all.filter(r=>r.id!==-1);
+    render();
+    await sync();
+  }catch(e){log("The app could not start. Check your internet connection and that this is not a private window.",true)}
+})();
+</script>
+</body>
+</html>
